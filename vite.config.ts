@@ -22,7 +22,12 @@ export default defineConfig({
     rollupOptions: {
       output: {
         extend: true,
-        assetFileNames: 'assets/[name].[ext]',
+        assetFileNames: (assetInfo) => {
+          if (assetInfo.name && assetInfo.name.endsWith('.css')) {
+            return 'assets/content.css';
+          }
+          return 'assets/[name].[ext]';
+        },
       },
     },
     outDir: 'dist',
@@ -34,7 +39,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         popup: resolve(__dirname, 'index.html'),
-        translate: resolve(__dirname, 'translate.html'),
         background: resolve(__dirname, 'src/background/index.ts'),
       },
       output: {

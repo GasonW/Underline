@@ -1,8 +1,10 @@
 import { useState, useEffect, useCallback } from 'react'
+import { BookOpen, ChevronLeft, ChevronRight, Settings as SettingsIcon, Shuffle } from 'lucide-react';
 import ReviewCard, { type WordData } from '../components/ReviewCard'
 import Settings from './Settings';
 import Vocabulary from './Vocabulary';
-import { type VocabularyItem, migrateVocabularyData } from '../types/vocabulary';
+import { type VocabularyItem } from '../types/vocabulary';
+import { getClueModeFromStorage, getVocabularyListFromStorage, saveClueModeToStorage } from '../utils/storage';
 
 const MAX_REVIEW_WORDS = 12;
 
@@ -73,10 +75,8 @@ function App() {
   // Load vocabulary and generate random review words
   const loadVocabularyAndReview = useCallback(() => {
     if (typeof chrome !== 'undefined' && chrome.storage) {
-      chrome.storage.local.get(['clueMode', 'vocabularyList'], (result: { clueMode?: boolean; vocabularyList?: string[] | VocabularyItem[] }) => {
-        if (result.clueMode) setClueMode(true);
-
-        const items = migrateVocabularyData(result.vocabularyList || []);
+      void Promise.all([getClueModeFromStorage(), getVocabularyListFromStorage()]).then(([storedClueMode, items]) => {
+        setClueMode(storedClueMode);
         setAllVocabulary(items);
 
         // Generate random review words
@@ -143,15 +143,15 @@ function App() {
             onClick={() => setView('vocabulary')}
             className="cursor-pointer hover:opacity-70 transition-opacity"
             title="My Vocabulary"
-          >
-            <span className="material-symbols-outlined text-ink/70 text-[22px]">auto_stories</span>
-          </button>
-          <button
-            onClick={() => setView('settings')}
-            className="flex items-center justify-center hover:opacity-70 transition-opacity"
-          >
-            <span className="material-symbols-outlined text-ink/70 text-[22px]">settings</span>
-          </button>
+	          >
+	            <BookOpen size={22} className="text-ink/70" />
+	          </button>
+	          <button
+	            onClick={() => setView('settings')}
+	            className="flex items-center justify-center hover:opacity-70 transition-opacity"
+	          >
+	            <SettingsIcon size={22} className="text-ink/70" />
+	          </button>
         </div>
       </header>
 
@@ -160,12 +160,12 @@ function App() {
           <Toggle
             active={clueMode}
             onToggle={() => {
-              const newState = !clueMode;
-              setClueMode(newState);
-              if (typeof chrome !== 'undefined' && chrome.storage) {
-                chrome.storage.local.set({ clueMode: newState });
-              }
-            }}
+	              const newState = !clueMode;
+	              setClueMode(newState);
+	              if (typeof chrome !== 'undefined' && chrome.storage) {
+	                void saveClueModeToStorage(newState);
+	              }
+	            }}
           />
         </section>
 
@@ -184,9 +184,9 @@ function App() {
               <ReviewCard data={reviewWords[currentIndex]} />
             </div>
           ) : (
-            <div className="bg-paper-white rounded-2xl p-6 flex flex-col items-center justify-center flex-1 text-center zen-shadow border border-black/5">
-              <span className="material-symbols-outlined text-ink/20 text-4xl mb-2">auto_stories</span>
-              <p className="text-ink/50 text-sm">
+	            <div className="bg-paper-white rounded-2xl p-6 flex flex-col items-center justify-center flex-1 text-center zen-shadow border border-black/5">
+	              <BookOpen size={40} className="text-ink/20 mb-2" />
+	              <p className="text-ink/50 text-sm">
                 单词本为空，快去收藏一些单词吧！
               </p>
               <p className="text-ink/30 text-xs mt-1">
@@ -200,28 +200,28 @@ function App() {
       {/* Navigation Controls */}
       {reviewWords.length > 0 && (
         <div className="flex items-center justify-between px-6 pb-2 -mt-3">
-          <button
-            onClick={handlePrev}
-            className="p-2 text-ink/40 hover:text-ink transition-colors"
-          >
-            <span className="material-symbols-outlined text-2xl">chevron_left</span>
-          </button>
+	          <button
+	            onClick={handlePrev}
+	            className="p-2 text-ink/40 hover:text-ink transition-colors"
+	          >
+	            <ChevronLeft size={24} />
+	          </button>
 
           <button
             onClick={handleShuffle}
             className="flex flex-col items-center gap-0.5 cursor-pointer group"
-            title="Shuffle"
-          >
-            <span className="material-symbols-outlined text-ink/40 group-hover:text-ink transition-colors text-xl">shuffle</span>
-            <span className="text-[9px] uppercase kerning-wide text-ink/40 group-hover:text-ink transition-colors">Shuffle</span>
-          </button>
+	            title="Shuffle"
+	          >
+	            <Shuffle size={20} className="text-ink/40 group-hover:text-ink transition-colors" />
+	            <span className="text-[9px] uppercase kerning-wide text-ink/40 group-hover:text-ink transition-colors">Shuffle</span>
+	          </button>
 
-          <button
-            onClick={handleNext}
-            className="p-2 text-ink/40 hover:text-ink transition-colors"
-          >
-            <span className="material-symbols-outlined text-2xl">chevron_right</span>
-          </button>
+	          <button
+	            onClick={handleNext}
+	            className="p-2 text-ink/40 hover:text-ink transition-colors"
+	          >
+	            <ChevronRight size={24} />
+	          </button>
         </div>
       )}
     </div>

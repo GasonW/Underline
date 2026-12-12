@@ -1,9 +1,55 @@
-import { vocabulary } from '../utils/wordMatching';
+import { findVocabularyMatches, normalizeVocabularyTerm, vocabulary } from '../utils/wordMatching';
 import { type VocabularyItem, migrateVocabularyData } from '../types/vocabulary';
+import { getClueModeFromStorage, getVocabularyListFromStorage } from '../utils/storage';
 
 const HIGHLIGHT_CLASS = 'underline-clue-highlight';
 const HIGHLIGHT_ATTR = 'data-underline-highlighted';
 const TOOLTIP_ID = 'underline-clue-tooltip';
+const SCAN_BATCH_SIZE = 80;
+const MAX_TEXT_NODES_PER_SCAN = 1500;
+const SKIP_SELECTOR = [
+    'script',
+    'style',
+    'noscript',
+    'textarea',
+    'input',
+    'select',
+    'option',
+    'button',
+    'a',
+    'code',
+    'pre',
+    'kbd',
+    'samp',
+    'svg',
+    'canvas',
+    '[role="button"]',
+    '[aria-hidden="true"]',
+    '[contenteditable="true"]',
+    '[contenteditable="plaintext-only"]',
+    '#underline-ai-host',
+    `.${HIGHLIGHT_CLASS}`,
+    `[${HIGHLIGHT_ATTR}]`
+].join(',');
+
+type IdleDeadlineLike = {
+    didTimeout: boolean;
+    timeRemaining: () => number;
+};
+
+function requestIdle(callback: (deadline: IdleDeadlineLike) => void) {
+    if ('requestIdleCallback' in window) {
+        window.requestIdleCallback(callback, { timeout: 1000 });
+        return;
+    }
+
+    globalThis.setTimeout(() => {
+        callback({
+            didTimeout: true,
+            timeRemaining: () => 0
+        });
+    }, 16);
+}
 
 export class ClueHighlighter {
     isActive: boolean = false;
@@ -12,6 +58,7 @@ export class ClueHighlighter {
     private vocabularyMap: Map<string, VocabularyItem> = new Map();  // 原形 -> VocabularyItem
     private variantToLemmaMap: Map<string, string> = new Map();      // 变形 -> 原形
     private currentTooltip: HTMLElement | null = null;
+    private pendingScanRoots: Set<Node> = new Set();
 
     constructor() {
         this.init();
@@ -25,40 +72,33 @@ export class ClueHighlighter {
     }
 
     private async loadVocabulary(): Promise<void> {
-        return new Promise((resolve) => {
-            if (typeof chrome !== 'undefined' && chrome.storage) {
-                chrome.storage.local.get(['vocabularyList'], (result: { vocabularyList?: string[] | VocabularyItem[] }) => {
-                    const items = migrateVocabularyData(result.vocabularyList || []);
-                    this.vocabularyMap.clear();
-                    this.variantToLemmaMap.clear();
-                    vocabulary.clear();
+        if (typeof chrome !== 'undefined' && chrome.storage) {
+            const items = await getVocabularyListFromStorage();
+            this.hydrateVocabulary(items);
+        }
+    }
 
-                    items.forEach(item => {
-                        const lemma = item.word.toLowerCase().trim();
-                        // 存储原形到词汇信息的映射
-                        this.vocabularyMap.set(lemma, item);
+    private hydrateVocabulary(items: VocabularyItem[]) {
+        this.vocabularyMap.clear();
+        this.variantToLemmaMap.clear();
+        vocabulary.clear();
 
-                        // 注册原形
-                        vocabulary.insert(lemma);
-                        this.variantToLemmaMap.set(lemma, lemma);
+        items.forEach(item => {
+            const lemma = normalizeVocabularyTerm(item.word);
+            this.vocabularyMap.set(lemma, item);
 
-                        // 注册所有变形，并建立变形到原形的映射
-                        if (item.variants && item.variants.length > 0) {
-                            item.variants.forEach(variant => {
-                                const v = variant.toLowerCase().trim();
-                                vocabulary.insert(v);
-                                this.variantToLemmaMap.set(v, lemma);
-                            });
-                        }
-                    });
+            vocabulary.insert(lemma);
+            this.variantToLemmaMap.set(lemma, lemma);
 
-                    console.log(`Underline: Loaded ${items.length} words into vocabulary (${vocabulary.singleWords.size} single words, ${vocabulary.phrases.size} phrases)`);
-                    resolve();
-                });
-            } else {
-                resolve();
-            }
+            item.variants?.forEach(variant => {
+                const v = normalizeVocabularyTerm(variant);
+                if (!v) return;
+                vocabulary.insert(v);
+                this.variantToLemmaMap.set(v, lemma);
+            });
         });
+
+        console.log(`Underline: Loaded ${items.length} words into vocabulary (${vocabulary.singleWords.size} single words, ${vocabulary.phrases.size} phrases)`);
     }
 
     private injectStyles() {
@@ -84,11 +124,13 @@ export class ClueHighlighter {
                 position: fixed;
                 z-index: 2147483647;
                 background: #f8f6f4;
-                border-radius: 16px;
+                border-radius: 12px;
                 border: 1px solid rgba(0, 0, 0, 0.1);
                 box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1), 0 20px 50px -12px rgba(0, 0, 0, 0.15);
                 padding: 20px;
-                width: 400px;
+                width: min(400px, calc(100vw - 20px));
+                max-height: min(350px, calc(100vh - 20px));
+                overflow: auto;
                 font-family: "Public Sans", system-ui, sans-serif;
                 font-size: 14px;
                 line-height: 1.6;
@@ -200,8 +242,9 @@ export class ClueHighlighter {
         this.hideTooltip();
 
         // 先通过变形找到原形
-        const lemma = this.variantToLemmaMap.get(key.toLowerCase().trim());
-        const item = lemma ? this.vocabularyMap.get(lemma) : this.vocabularyMap.get(key);
+        const normalizedKey = normalizeVocabularyTerm(key);
+        const lemma = this.variantToLemmaMap.get(normalizedKey);
+        const item = lemma ? this.vocabularyMap.get(lemma) : this.vocabularyMap.get(normalizedKey);
 
         if (!item) {
             console.log(`Underline: No definition found for "${key}"`);
@@ -212,44 +255,77 @@ export class ClueHighlighter {
         tooltip.id = TOOLTIP_ID;
 
         const isSentence = this.isSentence(item.word);
+        const header = document.createElement('div');
+        header.className = 'tooltip-header';
 
-        let html = `
-            <div class="tooltip-header">
-                <span class="tooltip-word" style="${isSentence ? 'font-size: 16px; text-transform: none;' : ''}">${item.word}</span>
-                ${!isSentence && item.phonetic ? `<span class="tooltip-phonetic">${item.phonetic}</span>` : ''}
-            </div>
-        `;
+        const word = document.createElement('span');
+        word.className = 'tooltip-word';
+        word.textContent = item.word;
+        if (isSentence) {
+            word.style.fontSize = '16px';
+            word.style.textTransform = 'none';
+        }
+        header.appendChild(word);
+
+        if (!isSentence && item.phonetic) {
+            const phonetic = document.createElement('span');
+            phonetic.className = 'tooltip-phonetic';
+            phonetic.textContent = item.phonetic;
+            header.appendChild(phonetic);
+        }
+
+        tooltip.appendChild(header);
 
         if (isSentence) {
             // For sentences, only show translation
             if (item.definition_zh) {
-                html += `<div class="tooltip-definition-zh" style="font-size: 15px; color: #374151;">${item.definition_zh}</div>`;
+                const translation = document.createElement('div');
+                translation.className = 'tooltip-definition-zh';
+                translation.style.fontSize = '15px';
+                translation.style.color = '#374151';
+                translation.textContent = item.definition_zh;
+                tooltip.appendChild(translation);
             }
         } else {
             // For words and phrases, show full details
             // 英文释义优先展示
             if (item.definition_en) {
-                html += `<div class="tooltip-definition-en">${item.definition_en}</div>`;
+                const definitionEn = document.createElement('div');
+                definitionEn.className = 'tooltip-definition-en';
+                definitionEn.textContent = item.definition_en;
+                tooltip.appendChild(definitionEn);
             }
 
             // 中文释义用灰色
             if (item.definition_zh) {
-                html += `<div class="tooltip-definition-zh">${item.definition_zh}</div>`;
+                const definitionZh = document.createElement('div');
+                definitionZh.className = 'tooltip-definition-zh';
+                definitionZh.textContent = item.definition_zh;
+                tooltip.appendChild(definitionZh);
             }
 
             if (item.example_sentences && item.example_sentences.length > 0) {
                 const example = item.example_sentences[0];
-                html += `
-                    <div class="tooltip-example">
-                        <div class="tooltip-example-label">Example</div>
-                        <div class="tooltip-example-en">${example.en}</div>
-                        <div class="tooltip-example-zh">${example.zh}</div>
-                    </div>
-                `;
+                const exampleContainer = document.createElement('div');
+                exampleContainer.className = 'tooltip-example';
+
+                const label = document.createElement('div');
+                label.className = 'tooltip-example-label';
+                label.textContent = 'Example';
+
+                const exampleEn = document.createElement('div');
+                exampleEn.className = 'tooltip-example-en';
+                exampleEn.textContent = example.en;
+
+                const exampleZh = document.createElement('div');
+                exampleZh.className = 'tooltip-example-zh';
+                exampleZh.textContent = example.zh;
+
+                exampleContainer.append(label, exampleEn, exampleZh);
+                tooltip.appendChild(exampleContainer);
             }
         }
 
-        tooltip.innerHTML = html;
         document.body.appendChild(tooltip);
         this.currentTooltip = tooltip;
 
@@ -295,25 +371,7 @@ export class ClueHighlighter {
                         // Reload vocabulary when it changes
                         const newValue = changes.vocabularyList.newValue as string[] | VocabularyItem[] | undefined;
                         const newItems = migrateVocabularyData(newValue || []);
-                        this.vocabularyMap.clear();
-                        this.variantToLemmaMap.clear();
-                        vocabulary.clear();
-
-                        newItems.forEach(item => {
-                            const lemma = item.word.toLowerCase().trim();
-                            this.vocabularyMap.set(lemma, item);
-
-                            vocabulary.insert(lemma);
-                            this.variantToLemmaMap.set(lemma, lemma);
-
-                            if (item.variants && item.variants.length > 0) {
-                                item.variants.forEach(variant => {
-                                    const v = variant.toLowerCase().trim();
-                                    vocabulary.insert(v);
-                                    this.variantToLemmaMap.set(v, lemma);
-                                });
-                            }
-                        });
+                        this.hydrateVocabulary(newItems);
 
                         // Re-highlight if active
                         if (this.isActive) {
@@ -325,8 +383,8 @@ export class ClueHighlighter {
             });
 
             // Initialize state from storage
-            chrome.storage.local.get(['clueMode'], (result) => {
-                if (result.clueMode) {
+            void getClueModeFromStorage().then((clueMode) => {
+                if (clueMode) {
                     this.toggle(true);
                 }
             });
@@ -349,26 +407,28 @@ export class ClueHighlighter {
         if (this.observer) return;
 
         this.observer = new MutationObserver((mutations) => {
-            let shouldRescan = false;
+            const rootsToScan: Node[] = [];
             for (const mutation of mutations) {
                 if (mutation.type === 'childList' && mutation.addedNodes.length > 0) {
                     for (const node of mutation.addedNodes) {
+                        if (node.nodeType === Node.TEXT_NODE && node.parentElement && !this.shouldSkipTextParent(node.parentElement)) {
+                            rootsToScan.push(node.parentElement);
+                            continue;
+                        }
+
                         if (node.nodeType === Node.ELEMENT_NODE) {
                             const element = node as Element;
                             // Skip our own highlights and extension elements
-                            if (!element.classList?.contains(HIGHLIGHT_CLASS) &&
-                                !element.id?.includes('underline')) {
-                                shouldRescan = true;
-                                break;
+                            if (!element.classList?.contains(HIGHLIGHT_CLASS) && !element.id?.includes('underline')) {
+                                rootsToScan.push(element);
                             }
                         }
                     }
                 }
-                if (shouldRescan) break;
             }
 
-            if (shouldRescan && this.isActive) {
-                // Debounce re-scanning for performance
+            if (rootsToScan.length > 0 && this.isActive) {
+                rootsToScan.forEach(root => this.pendingScanRoots.add(root));
                 this.debouncedScan();
             }
         });
@@ -384,6 +444,7 @@ export class ClueHighlighter {
             this.observer.disconnect();
             this.observer = null;
         }
+        this.pendingScanRoots.clear();
     }
 
     private scanTimeout: number | null = null;
@@ -392,12 +453,18 @@ export class ClueHighlighter {
             clearTimeout(this.scanTimeout);
         }
         this.scanTimeout = window.setTimeout(() => {
-            this.scanAndHighlight();
+            const roots = Array.from(this.pendingScanRoots);
+            this.pendingScanRoots.clear();
+            if (roots.length === 0) {
+                this.scanAndHighlight();
+            } else {
+                roots.forEach(root => this.scanAndHighlight(root));
+            }
             this.scanTimeout = null;
         }, 300);
     }
 
-    scanAndHighlight() {
+    scanAndHighlight(root: Node = document.body) {
         if (!this.isActive) return;
 
         // Check if vocabulary is empty
@@ -406,9 +473,17 @@ export class ClueHighlighter {
             return;
         }
 
-        requestIdleCallback(() => {
-            this.processNode(document.body);
-        }, { timeout: 1000 });
+        requestIdle(() => {
+            this.processNode(root);
+        });
+    }
+
+    private shouldSkipTextParent(parent: HTMLElement): boolean {
+        if (parent.classList.contains(HIGHLIGHT_CLASS)) return true;
+        if (parent.hasAttribute(HIGHLIGHT_ATTR) || parent.closest(`[${HIGHLIGHT_ATTR}]`)) return true;
+        if (parent.isContentEditable) return true;
+        if (parent.id?.includes('underline') || parent.closest('#underline-ai-host')) return true;
+        return Boolean(parent.closest(SKIP_SELECTOR));
     }
 
     private processNode(root: Node) {
@@ -419,31 +494,7 @@ export class ClueHighlighter {
                 acceptNode: (node) => {
                     if (!node.parentElement) return NodeFilter.FILTER_REJECT;
 
-                    const parent = node.parentElement;
-                    const tag = parent.tagName.toLowerCase();
-
-                    // Skip certain elements
-                    if (['script', 'style', 'noscript', 'textarea', 'input', 'select'].includes(tag)) {
-                        return NodeFilter.FILTER_REJECT;
-                    }
-
-                    // Skip already highlighted elements
-                    if (parent.classList.contains(HIGHLIGHT_CLASS)) {
-                        return NodeFilter.FILTER_REJECT;
-                    }
-
-                    // Skip if parent or ancestor is already marked
-                    if (parent.hasAttribute(HIGHLIGHT_ATTR) || parent.closest(`[${HIGHLIGHT_ATTR}]`)) {
-                        return NodeFilter.FILTER_REJECT;
-                    }
-
-                    // Skip editable content
-                    if (parent.isContentEditable) {
-                        return NodeFilter.FILTER_REJECT;
-                    }
-
-                    // Skip extension elements
-                    if (parent.id?.includes('underline') || parent.closest('#underline-ai-host')) {
+                    if (this.shouldSkipTextParent(node.parentElement)) {
                         return NodeFilter.FILTER_REJECT;
                     }
 
@@ -454,85 +505,50 @@ export class ClueHighlighter {
 
         const textNodes: Text[] = [];
         let currentNode = walker.nextNode();
-        while (currentNode) {
+        while (currentNode && textNodes.length < MAX_TEXT_NODES_PER_SCAN) {
             textNodes.push(currentNode as Text);
             currentNode = walker.nextNode();
         }
 
-        // Process text nodes
-        for (const textNode of textNodes) {
-            this.highlightTextNode(textNode);
+        if (currentNode) {
+            console.warn(`Underline: scan limited to ${MAX_TEXT_NODES_PER_SCAN} text nodes for performance`);
         }
+
+        this.processTextNodesInBatches(textNodes);
+    }
+
+    private processTextNodesInBatches(textNodes: Text[]) {
+        let index = 0;
+
+        const processBatch = () => {
+            const end = Math.min(index + SCAN_BATCH_SIZE, textNodes.length);
+            for (; index < end; index++) {
+                const textNode = textNodes[index];
+                if (textNode.isConnected && textNode.parentElement && !this.shouldSkipTextParent(textNode.parentElement)) {
+                    this.highlightTextNode(textNode);
+                }
+            }
+
+            if (index < textNodes.length && this.isActive) {
+                requestIdle(processBatch);
+            }
+        };
+
+        processBatch();
     }
 
     private highlightTextNode(textNode: Text) {
         const text = textNode.textContent || '';
         if (!text.trim()) return;
 
-        const matches: { text: string; index: number; key: string }[] = [];
-
-        // First, find all phrase matches (longer matches take priority)
-        const phrases = vocabulary.getPhrases();
-
-        for (const phrase of phrases) {
-            // Create a regex that matches the phrase with word boundaries
-            const escapedPhrase = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const phraseRegex = new RegExp(`\\b${escapedPhrase}\\b`, 'gi');
-            let match;
-
-            while ((match = phraseRegex.exec(text)) !== null) {
-                matches.push({
-                    text: match[0],
-                    index: match.index,
-                    key: phrase
-                });
-            }
-        }
-
-        // Then find single word matches
-        const wordRegex = /\b([a-zA-Z]{3,})\b/g;
-        let match;
-
-        while ((match = wordRegex.exec(text)) !== null) {
-            const word = match[1];
-            if (vocabulary.hasSingleWord(word)) {
-                // Check if this word is not already part of a phrase match
-                const wordStart = match.index;
-                const wordEnd = match.index + match[0].length;
-
-                const isPartOfPhrase = matches.some(m =>
-                    wordStart >= m.index && wordEnd <= m.index + m.text.length
-                );
-
-                if (!isPartOfPhrase) {
-                    matches.push({
-                        text: match[0],
-                        index: match.index,
-                        key: word.toLowerCase()
-                    });
-                }
-            }
-        }
-
+        const matches = findVocabularyMatches(text, vocabulary);
         if (matches.length === 0) return;
-
-        // Sort matches by index (for proper ordering when creating fragments)
-        matches.sort((a, b) => a.index - b.index);
-
-        // Remove overlapping matches (keep the first/longer one)
-        const filteredMatches: typeof matches = [];
-        for (const m of matches) {
-            const lastMatch = filteredMatches[filteredMatches.length - 1];
-            if (!lastMatch || m.index >= lastMatch.index + lastMatch.text.length) {
-                filteredMatches.push(m);
-            }
-        }
 
         // Create a document fragment with highlighted words/phrases
         const fragment = document.createDocumentFragment();
         let lastIndex = 0;
 
-        for (const { text: matchText, index, key } of filteredMatches) {
+        for (const { text: matchText, index, key } of matches) {
             // Add text before the match
             if (index > lastIndex) {
                 fragment.appendChild(document.createTextNode(text.slice(lastIndex, index)));
@@ -581,4 +597,9 @@ export class ClueHighlighter {
     }
 }
 
-export const clueHighlighter = new ClueHighlighter();
+let clueHighlighter: ClueHighlighter | null = null;
+
+export function getClueHighlighter(): ClueHighlighter {
+    clueHighlighter ??= new ClueHighlighter();
+    return clueHighlighter;
+}

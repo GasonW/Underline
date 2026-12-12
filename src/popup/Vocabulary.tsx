@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
-import { type VocabularyItem, migrateVocabularyData } from '../types/vocabulary';
+import { BookOpen, ChevronDown, ChevronLeft, ChevronUp, Loader2, Trash2 } from 'lucide-react';
+import { type VocabularyItem } from '../types/vocabulary';
+import { getVocabularyListFromStorage, removeVocabularyItemFromStorage } from '../utils/storage';
 
 interface Props {
     onBack: () => void;
@@ -34,11 +36,13 @@ function WordCard({ item, onDelete }: { item: VocabularyItem; onDelete: () => vo
                         className="p-1 text-ink/20 hover:text-primary hover:bg-primary/5 rounded-full transition-colors"
                         title="Remove"
                     >
-                        <span className="material-symbols-outlined text-[18px]">delete</span>
+                        <Trash2 size={18} />
                     </button>
-                    <span className="material-symbols-outlined text-ink/30 text-[18px]">
-                        {expanded ? 'expand_less' : 'expand_more'}
-                    </span>
+                    {expanded ? (
+                        <ChevronUp size={18} className="text-ink/30" />
+                    ) : (
+                        <ChevronDown size={18} className="text-ink/30" />
+                    )}
                 </div>
             </div>
 
@@ -74,18 +78,17 @@ export default function Vocabulary({ onBack }: Props) {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
-        chrome.storage.local.get(['vocabularyList'], (result: { vocabularyList?: string[] | VocabularyItem[] }) => {
-            const list = migrateVocabularyData(result.vocabularyList || []);
+        void getVocabularyListFromStorage().then((list) => {
             list.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
             setWords(list);
             setLoading(false);
         });
     }, []);
 
-    const handleDelete = (word: string) => {
-        const newList = words.filter(w => w.word !== word);
+    const handleDelete = async (word: string) => {
+        const newList = await removeVocabularyItemFromStorage(word);
+        newList.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
         setWords(newList);
-        chrome.storage.local.set({ vocabularyList: newList });
     };
 
     return (
@@ -97,7 +100,7 @@ export default function Vocabulary({ onBack }: Props) {
                         onClick={onBack}
                         className="p-1 -ml-1 hover:bg-black/5 rounded-full transition-colors"
                     >
-                        <span className="material-symbols-outlined text-ink/50 text-xl">chevron_left</span>
+                        <ChevronLeft size={20} className="text-ink/50" />
                     </button>
                     <h2 className="text-sm font-medium tracking-[0.1em] uppercase text-ink">Vocabulary</h2>
                 </div>
@@ -108,11 +111,11 @@ export default function Vocabulary({ onBack }: Props) {
             <div className="flex-1 overflow-y-auto space-y-2">
                 {loading ? (
                     <div className="text-center text-ink/30 py-8">
-                        <span className="material-symbols-outlined animate-spin text-2xl">progress_activity</span>
+                        <Loader2 className="animate-spin mx-auto" size={24} />
                     </div>
                 ) : words.length === 0 ? (
                     <div className="text-center py-8">
-                        <span className="material-symbols-outlined text-ink/20 text-3xl mb-2">auto_stories</span>
+                        <BookOpen size={32} className="text-ink/20 mb-2 mx-auto" />
                         <p className="text-ink/40 text-sm mb-1">No words yet</p>
                         <p className="text-ink/30 text-xs">Select text on any page to add</p>
                     </div>

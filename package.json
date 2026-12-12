@@ -9,6 +9,7 @@
     "build:main": "vite build",
     "build:content": "BUILD_TARGET=content vite build",
     "lint": "eslint .",
+    "test": "esbuild tests/*.test.ts --bundle --platform=node --format=esm --outdir=node_modules/.tmp/underline-tests && node --test \"$PWD/node_modules/.tmp/underline-tests/floatingPanelLayout.test.js\" \"$PWD/node_modules/.tmp/underline-tests/gpt.test.js\" \"$PWD/node_modules/.tmp/underline-tests/runtimeErrors.test.js\" \"$PWD/node_modules/.tmp/underline-tests/storage.test.js\" \"$PWD/node_modules/.tmp/underline-tests/vocabulary.test.js\"",
     "preview": "vite preview"
   },
   "dependencies": {

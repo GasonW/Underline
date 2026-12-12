@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Underline Privacy Policy</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f8f6f4;
+      --panel: #fff;
+      --ink: #181111;
+      --muted: rgba(24, 17, 17, 0.58);
+      --line: rgba(24, 17, 17, 0.12);
+      --accent: #ea2a33;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main {
+      width: min(880px, calc(100vw - 32px));
+      margin: 48px auto;
+      padding: 36px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+      box-shadow: 0 20px 50px -24px rgba(0, 0, 0, 0.16);
+    }
+    h1 { margin: 0 0 4px; font-size: 34px; line-height: 1.2; }
+    h2 { margin: 30px 0 8px; font-size: 20px; }
+    p, li { color: var(--ink); }
+    .updated { margin: 0 0 28px; color: var(--muted); }
+    code { padding: 2px 5px; border-radius: 5px; background: #f1eee8; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Privacy Policy for Underline</h1>
+    <p class="updated">Last updated: May 25, 2026</p>
+
+    <p>Underline is a Chrome browser extension designed to help users learn languages through AI-powered word lookups and vocabulary management.</p>
+
+    <h2>Information We Handle</h2>
+    <ul>
+      <li><strong>API keys:</strong> Your OpenAI-compatible API key is stored locally in Chrome extension storage. When you request a lookup, the key is sent only to the AI API endpoint you configure in extension settings. By default, that endpoint is OpenAI's official API. If you configure a custom Base URL, your key and lookup requests are sent to that custom endpoint.</li>
+      <li><strong>Vocabulary data:</strong> Words you save to your vocabulary list are stored locally in your browser.</li>
+      <li><strong>Settings:</strong> Your preferences, such as custom Base URL and model selection, are stored locally.</li>
+      <li><strong>Selected text:</strong> When you use the lookup feature, selected text is sent to your configured AI API endpoint for translation and definition. This data is not stored on any servers operated by the extension developer.</li>
+    </ul>
+
+    <h2>How We Use Information</h2>
+    <p>We use information only to provide AI-powered word definitions and translations, maintain your local vocabulary list, and remember your settings.</p>
+
+    <h2>Data Storage</h2>
+    <p>Extension settings and vocabulary data are stored locally in your browser using Chrome extension storage. We do not operate external servers to collect or store this data.</p>
+
+    <h2>Third-Party Services</h2>
+    <p>Underline uses an OpenAI-compatible API endpoint to provide translations and definitions. By default, lookup requests go to OpenAI's API. If you configure a custom Base URL, requests go to that user-configured endpoint. The privacy policy of the selected provider applies to data sent to that provider.</p>
+
+    <h2>Data Security</h2>
+    <p>We do not have access to your locally stored data. Communications with AI providers should use HTTPS. If you configure a custom Base URL, you are responsible for choosing a trusted HTTPS endpoint.</p>
+
+    <h2>Your Controls</h2>
+    <ul>
+      <li>You can delete all locally stored extension data by removing the extension.</li>
+      <li>You can view and delete saved vocabulary entries in the extension interface.</li>
+      <li>You can change or remove your API settings at any time.</li>
+    </ul>
+
+    <h2>No Advertising Or Sale Of Data</h2>
+    <p>The extension developer does not sell user data, use user data for advertising, or transfer user data to an extension-operated remote server.</p>
+
+    <h2>Chrome Web Store Limited Use</h2>
+    <p>The use of information received from Chrome APIs adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements.</p>
+
+    <h2>Contact</h2>
+    <p>If you have questions about this Privacy Policy, please create an issue on the project repository.</p>
+  </main>
+</body>
+</html>

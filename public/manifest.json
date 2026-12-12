@@ -41,8 +41,7 @@
     "web_accessible_resources": [
         {
             "resources": [
-                "assets/*",
-                "translate.html"
+                "assets/content.css"
             ],
             "matches": [
                 "<all_urls>"

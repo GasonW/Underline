@@ -1,13 +1,15 @@
 import { createRoot } from 'react-dom/client';
 import ContentApp from './ContentApp';
 import '../index.css'; // Ensure tailwind is included in build
-import { clueHighlighter } from './ClueHighlighter';
+import { getClueHighlighter } from './ClueHighlighter';
+
+declare global {
+    interface Window {
+        __underlineContentLoaded?: boolean;
+    }
+}
 
 console.log('Underline Content Script Loaded');
-
-// Initialize the clue highlighter (singleton is auto-initialized on import)
-// This ensures vocabulary words are highlighted when Clue Mode is enabled
-void clueHighlighter;
 
 const HOST_ID = 'underline-ai-host';
 
@@ -43,7 +45,7 @@ function init() {
     // 注入样式到 Shadow DOM
     const styleLink = document.createElement('link');
     styleLink.rel = 'stylesheet';
-    styleLink.href = chrome.runtime.getURL('assets/style.css');
+    styleLink.href = chrome.runtime.getURL('assets/content.css');
     shadow.appendChild(styleLink);
 
     // 等待样式加载完成后再渲染 React 组件
@@ -85,4 +87,10 @@ function init() {
     }, 3000);
 }
 
-init();
+if (window.__underlineContentLoaded) {
+    console.log('Underline: content script already initialized');
+} else {
+    window.__underlineContentLoaded = true;
+    getClueHighlighter();
+    init();
+}

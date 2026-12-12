@@ -1,6 +1,6 @@
 # Privacy Policy for Underline
 
-**Last Updated: January 26, 2026**
+**Last Updated: May 25, 2026**
 
 ## Introduction
 
@@ -9,16 +9,16 @@ Underline ("we", "our", or "the extension") is a Chrome browser extension design
 ## Information We Collect
 
 ### 1. User-Provided Information
-- **API Keys**: Your OpenAI API key is stored locally in your browser using Chrome's storage API. We never transmit your API key to any server other than OpenAI's official API endpoints.
+- **API Keys**: Your OpenAI-compatible API key is stored locally in your browser using Chrome's storage API. When you request a lookup, the key is sent only to the AI API endpoint you configure in the extension settings. By default, that endpoint is OpenAI's official API. If you configure a custom Base URL, your key and lookup requests are sent to that custom endpoint.
 - **Vocabulary Data**: Words you save to your vocabulary list are stored locally in your browser.
-- **Settings**: Your preferences (such as custom Base URL and model selection) are stored locally.
+- **Settings**: Your preferences, such as custom Base URL and model selection, are stored locally.
 
 ### 2. Automatically Collected Information
-- **Selected Text**: When you use the lookup feature, the selected text is sent to OpenAI's API for translation and definition. This data is not stored on any of our servers.
+- **Selected Text**: When you use the lookup feature, the selected text is sent to your configured AI API endpoint for translation and definition. This data is not stored on any servers operated by the extension developer.
 
 ## How We Use Your Information
 
-- To provide AI-powered word definitions and translations via OpenAI's API
+- To provide AI-powered word definitions and translations via the AI API endpoint you configure
 - To maintain your personal vocabulary list locally
 - To remember your settings and preferences
 
@@ -28,15 +28,17 @@ All user data is stored **locally** in your browser using Chrome's storage API. 
 
 ## Third-Party Services
 
-This extension uses the **OpenAI API** to provide AI-powered translations and definitions. When you use the lookup feature:
-- Your selected text is sent to OpenAI's servers
-- OpenAI's privacy policy applies to this data: https://openai.com/privacy
+This extension uses an **OpenAI-compatible API endpoint** to provide AI-powered translations and definitions. By default, this is OpenAI's API. When you use the lookup feature:
+- Your selected text is sent to the configured AI API endpoint
+- Your API key is sent to that endpoint as an authorization credential
+- If you use OpenAI's API, OpenAI's privacy policy applies: https://openai.com/privacy
+- If you configure a custom Base URL, the privacy policy of that custom provider applies
 
 ## Data Security
 
-- Your API key and vocabulary data are stored locally and encrypted by Chrome's storage system
+- Your API key and vocabulary data are stored locally by Chrome's extension storage system
 - We do not have access to your stored data
-- All communications with OpenAI use HTTPS encryption
+- Communications with AI providers should use HTTPS. If you configure a custom Base URL, you are responsible for choosing a trusted HTTPS endpoint.
 
 ## Your Rights
 
@@ -59,4 +61,5 @@ If you have questions about this Privacy Policy, please create an issue on our G
 
 ---
 
-**Summary**: Underline stores all your data locally in your browser. We only send your selected text to OpenAI's API for translation services. We do not collect, store, or share any personal information on external servers.
+**Summary**: Underline stores extension settings and vocabulary locally in your browser. For translation, it sends selected text and your API credential only to the AI API endpoint you configure. The extension developer does not collect, store, sell, or share your personal information on external servers.
+The use of information received from Chrome APIs adheres to the Chrome Web Store User Data Policy, including the Limited Use requirements.

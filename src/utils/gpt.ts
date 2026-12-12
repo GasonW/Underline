@@ -45,81 +45,148 @@ export interface APIConfig {
     model: string;
 }
 
-export async function getAPIConfig(): Promise<APIConfig | null> {
-    return new Promise((resolve) => {
-        chrome.storage.local.get(['openaiApiKey', 'openaiModel', 'openaiBaseUrl'], (result: {
-            openaiApiKey?: string;
-            openaiModel?: string;
-            openaiBaseUrl?: string;
-        }) => {
-            if (!result.openaiApiKey) {
-                resolve(null);
-                return;
-            }
+type FetchLike = typeof fetch;
 
-            let baseUrl = result.openaiBaseUrl?.trim() || 'https://api.openai.com/v1';
-            if (baseUrl.endsWith('/')) baseUrl = baseUrl.slice(0, -1);
-            if (!baseUrl.endsWith('/v1')) baseUrl += '/v1';
+const REQUEST_TIMEOUT_MS = 20000;
 
-            resolve({
-                apiKey: result.openaiApiKey,
-                baseUrl: baseUrl,
-                model: result.openaiModel || 'gpt-4o'
-            });
-        });
-    });
+export function normalizeBaseUrl(baseUrl?: string): string {
+    let endpoint = baseUrl?.trim() || 'https://api.openai.com/v1';
+    if (endpoint.endsWith('/')) endpoint = endpoint.slice(0, -1);
+    if (!endpoint.endsWith('/v1')) endpoint += '/v1';
+    return endpoint;
 }
 
-export async function translateWord(word: string): Promise<TranslationResponse> {
-    const config = await getAPIConfig();
+function withTimeout(ms: number): { signal: AbortSignal; clear: () => void } {
+    const controller = new AbortController();
+    const timeout = globalThis.setTimeout(() => controller.abort(), ms);
+    return {
+        signal: controller.signal,
+        clear: () => globalThis.clearTimeout(timeout)
+    };
+}
 
-    if (!config) {
-        throw new Error('API not configured. Please set your API key in Settings.');
+function normalizeErrorMessage(error: unknown): string {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+        return 'Request timed out. Please try again.';
+    }
+    if (error instanceof Error) return error.message;
+    return 'Request failed';
+}
+
+function extractProviderError(status: number, body: string): string {
+    try {
+        const parsed = JSON.parse(body) as {
+            error?: string | { message?: string };
+            message?: string;
+        };
+        const message = typeof parsed.error === 'string'
+            ? parsed.error
+            : parsed.error?.message || parsed.message;
+
+        if (message) {
+            if (/model not found/i.test(message)) {
+                return 'Model not found. Update the model name in Settings and run Test.';
+            }
+            return `API request failed: ${status} - ${message}`;
+        }
+    } catch {
+        // Fall back to the raw body below.
     }
 
-    const response = await fetch(`${config.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${config.apiKey}`
-        },
-        body: JSON.stringify({
-            model: config.model,
-            messages: [
-                { role: 'system', content: SYSTEM_PROMPT },
-                { role: 'user', content: `Please explain this word: "${word}"` }
-            ],
-            temperature: 0.7,
-            max_tokens: 500
-        })
-    });
+    return body ? `API request failed: ${status} - ${body}` : `API request failed: ${status}`;
+}
 
-    if (!response.ok) {
-        const error = await response.text();
-        throw new Error(`API request failed: ${response.status} - ${error}`);
-    }
+export function parseTranslationContent(content: string, fallbackWord: string): TranslationResponse {
+    const trimmed = content.trim();
+    const jsonText = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    const parsed = JSON.parse(jsonText) as Partial<TranslationResponse>;
+    const lemma = parsed.lemma || parsed.word || fallbackWord;
 
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content;
+    return {
+        word: parsed.word || fallbackWord,
+        lemma,
+        phonetic: parsed.phonetic || '',
+        definition_en: parsed.definition_en || '',
+        definition_zh: parsed.definition_zh || '',
+        example_sentences: Array.isArray(parsed.example_sentences) ? parsed.example_sentences : [],
+        variants: Array.isArray(parsed.variants) && parsed.variants.length > 0 ? parsed.variants : [lemma]
+    };
+}
 
-    if (!content) {
-        throw new Error('No response from API');
-    }
+export async function translateWordWithConfig(
+    word: string,
+    config: APIConfig,
+    fetchImpl: FetchLike = fetch
+): Promise<TranslationResponse> {
+    const timeout = withTimeout(REQUEST_TIMEOUT_MS);
 
     try {
-        // 尝试解析 JSON 响应
-        const parsed = JSON.parse(content);
-        const lemma = parsed.lemma || parsed.word || word;
-        return {
-            word: parsed.word || word,
-            lemma: lemma,
-            phonetic: parsed.phonetic || '',
-            definition_en: parsed.definition_en || '',
-            definition_zh: parsed.definition_zh || '',
-            example_sentences: parsed.example_sentences || [],
-            variants: parsed.variants || [lemma]
-        };
-    } catch {
-        throw new Error('Failed to parse API response');
+        const response = await fetchImpl(`${normalizeBaseUrl(config.baseUrl)}/chat/completions`, {
+            method: 'POST',
+            signal: timeout.signal,
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${config.apiKey}`
+            },
+            body: JSON.stringify({
+                model: config.model,
+                messages: [
+                    { role: 'system', content: SYSTEM_PROMPT },
+                    { role: 'user', content: `Please explain this word or phrase: "${word}"` }
+                ],
+                temperature: 0.4,
+                max_tokens: 700
+            })
+        });
+
+        if (!response.ok) {
+            const error = await response.text();
+            throw new Error(extractProviderError(response.status, error));
+        }
+
+        const data = await response.json();
+        const content = data.choices?.[0]?.message?.content;
+
+        if (!content) {
+            throw new Error('No response from API');
+        }
+
+        return parseTranslationContent(content, word);
+    } catch (error) {
+        throw new Error(normalizeErrorMessage(error));
+    } finally {
+        timeout.clear();
+    }
+}
+
+export async function verifyAPIConfig(config: APIConfig, fetchImpl: FetchLike = fetch): Promise<void> {
+    const timeout = withTimeout(REQUEST_TIMEOUT_MS);
+
+    try {
+        const response = await fetchImpl(`${normalizeBaseUrl(config.baseUrl)}/chat/completions`, {
+            method: 'POST',
+            signal: timeout.signal,
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${config.apiKey}`
+            },
+            body: JSON.stringify({
+                model: config.model,
+                messages: [
+                    { role: 'user', content: 'Reply with ok.' }
+                ],
+                temperature: 0,
+                max_tokens: 3
+            })
+        });
+
+        if (!response.ok) {
+            const error = await response.text();
+            throw new Error(extractProviderError(response.status, error));
+        }
+    } catch (error) {
+        throw new Error(normalizeErrorMessage(error));
+    } finally {
+        timeout.clear();
     }
 }
